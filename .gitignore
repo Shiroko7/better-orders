@@ -1,0 +1,14 @@
+# Build / IDE leftovers if opened in an editor or compiled locally
+bin/
+obj/
+.vs/
+.idea/
+*.csproj
+*.sln
+*.user
+*.suo
+
+# OS / local tooling
+.DS_Store
+Thumbs.db
+.claude/
