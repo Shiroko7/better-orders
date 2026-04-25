@@ -1,6 +1,4 @@
 using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Reflection;
 using Barotrauma;
 using HarmonyLib;
@@ -13,11 +11,9 @@ namespace RescueAndMassOrder
         public static Harmony harmony;
         public const string HarmonyId = "RescueAndMassOrder";
 
-        public const int MaxCurrentOrders = 6;
-        public static int HighestManualOrderPriority => MaxCurrentOrders;
-
         public void Initialize()
         {
+            Config.Load();
             harmony = new Harmony(HarmonyId);
             harmony.PatchAll(Assembly.GetExecutingAssembly());
             LuaCsLogger.LogMessage("[Better Orders] loaded.", Color.LightGreen, Color.LightGreen);
@@ -28,9 +24,9 @@ namespace RescueAndMassOrder
 
         public void Dispose()
         {
+            Config.Save();
             harmony?.UnpatchSelf();
             harmony = null;
         }
     }
-
 }
