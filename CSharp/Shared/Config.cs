@@ -10,6 +10,11 @@ namespace RescueAndMassOrder
     public class Config
     {
         public int MaxCurrentOrders { get; set; } = 6;
+        public bool EnableOrderExpansion { get; set; } = true;
+
+        // Returns MaxCurrentOrders when expansion is on, vanilla 3 when off.
+        // Use this in patches rather than MaxCurrentOrders directly.
+        public int EffectiveMaxOrders => EnableOrderExpansion ? MaxCurrentOrders : 3;
 
         public static Config Instance { get; private set; } = new Config();
 
@@ -43,8 +48,16 @@ namespace RescueAndMassOrder
                 if (fields.TryGetValue(nameof(MaxCurrentOrders), out var v) &&
                     int.TryParse(v, out int n))
                 {
-                    Instance.MaxCurrentOrders = n;
+                    Instance.MaxCurrentOrders = Math.Clamp(n, 3, 6);
                 }
+                if (fields.TryGetValue(nameof(EnableOrderExpansion), out var bv) &&
+                    bool.TryParse(bv, out bool b))
+                {
+                    Instance.EnableOrderExpansion = b;
+                }
+                // Stamp the file time so CheckAndReloadIfChanged skips this file
+                // on its first run (avoids a redundant reload at session start).
+                _configFileTime = File.GetLastWriteTimeUtc(ConfigPath);
                 LuaCsLogger.LogMessage($"[Better Orders] Config loaded. MaxCurrentOrders={Instance.MaxCurrentOrders}");
             }
             catch (Exception e)
@@ -59,7 +72,8 @@ namespace RescueAndMassOrder
             {
                 if (!Directory.Exists(ConfigDir)) Directory.CreateDirectory(ConfigDir);
                 var sb = new System.Text.StringBuilder();
-                sb.AppendLine("# Better Orders config. Edit and restart (or relaunch pause menu).");
+                sb.AppendLine("# Better Orders config. Changes apply immediately; no restart needed.");
+                sb.AppendLine($"{nameof(EnableOrderExpansion)}={Instance.EnableOrderExpansion}");
                 sb.AppendLine($"{nameof(MaxCurrentOrders)}={Instance.MaxCurrentOrders}");
                 File.WriteAllText(ConfigPath, sb.ToString());
             }
@@ -67,6 +81,27 @@ namespace RescueAndMassOrder
             {
                 LuaCsLogger.LogError($"[Better Orders] Config save failed: {e.Message}");
             }
+        }
+
+        // Tracks the file modification time of the last successful Load() so
+        // CheckAndReloadIfChanged() can skip disk I/O when nothing has changed.
+        private static DateTime _configFileTime = DateTime.MinValue;
+
+        // Called from C# on a debounced timer. Returns true when the config file
+        // was modified since the last Load() and a fresh Load() was performed.
+        // The caller is responsible for any follow-up (e.g. clearing UI markers).
+        public static bool CheckAndReloadIfChanged()
+        {
+            try
+            {
+                if (!File.Exists(ConfigPath)) return false;
+                var writeTime = File.GetLastWriteTimeUtc(ConfigPath);
+                if (writeTime <= _configFileTime) return false;
+                _configFileTime = writeTime;
+                Load();
+                return true;
+            }
+            catch { return false; }
         }
     }
 }
