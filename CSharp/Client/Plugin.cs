@@ -16,8 +16,6 @@ namespace RescueAndMassOrder
             AccessTools.Field(typeof(CrewManager), "commandFrame");
         private static readonly FieldInfo AssignmentSizeField =
             AccessTools.Field(typeof(CrewManager), "assignmentNodeSize");
-        private static readonly FieldInfo CharacterContextField =
-            AccessTools.Field(typeof(CrewManager), "characterContext");
         private static readonly MethodInfo GetCharactersMethod =
             AccessTools.Method(typeof(CrewManager), "GetCharactersForManualAssignment");
         private static readonly MethodInfo GetTargetSubMethod =
@@ -25,9 +23,18 @@ namespace RescueAndMassOrder
         private static readonly MethodInfo GetPriorityMethod =
             AccessTools.Method(typeof(CrewManager), "GetManualOrderPriority");
 
-        static void Postfix(CrewManager __instance, GUIComponent node, bool __result)
+        static void Postfix(CrewManager __instance, object[] __args)
         {
-            if (!__result || node == null) return;
+            // Use __args instead of a named GUIComponent parameter: the parameter name
+            // in the game binary may differ from "node", causing Harmony to pass null.
+            // Scanning __args for the first GUIComponent is robust across build changes.
+            // Also removed bool __result: CreateAssignmentNodes likely returns void
+            // (same pattern as CreateMinimapNodes), so __result would always be false.
+            GUIComponent node = null;
+            if (__args != null)
+                foreach (var a in __args)
+                    if (a is GUIComponent gc) { node = gc; break; }
+            if (node == null) return;
 
             Order order = ExtractOrder(node.UserData);
             if (order == null) return;
