@@ -1,6 +1,6 @@
 // Raises the per-character current-order cap from vanilla's 3 to
-// Config.Instance.MaxCurrentOrders, and resizes the order-icon container in
-// each crew row so the extra icons actually fit on screen.
+// Config.Instance.EffectiveMaxOrders (max 6), and resizes the order-icon
+// container in each crew row proportionally.
 //
 // Why a full prefix replacement instead of a transpiler:
 //   Vanilla AddCurrentOrderIcon contains a local function RearrangeIcons that
@@ -12,7 +12,7 @@
 //   name is also unstable across game builds, so we can't reliably target it.
 //
 //   Full replacement sidesteps the problem: the body (including the local
-//   function) is OUR code, written against Config.Instance.MaxCurrentOrders.
+//   function) is OUR code, written against Config.Instance.EffectiveMaxOrders.
 //   Same approach as the More Orders mod (workshop id 3574799606).
 //
 // Why NonScaledSize instead of RelativeSize for the orderGroup resize:
@@ -31,7 +31,6 @@
 // AIObjectiveManager, etc. that read HighestManualOrderPriority directly.
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Barotrauma;
 using HarmonyLib;
 using Microsoft.Xna.Framework;
@@ -41,28 +40,56 @@ namespace RescueAndMassOrder
     [HarmonyPatch(typeof(CharacterInfo), nameof(CharacterInfo.HighestManualOrderPriority), MethodType.Getter)]
     public static class HighestManualOrderPriorityPatch
     {
+        private static DateTime _nextCheck = DateTime.MinValue;
+
         static void Postfix(ref int __result)
         {
-            __result = Config.Instance.MaxCurrentOrders;
+            // Debounced file-watch: if the config file changed (written by the Lua
+            // settings panel), reload Config.Instance so the new cap is active.
+            // No marker-clearing is needed: AddCurrentOrderIconReplace encodes the
+            // old cap in its marker string and re-scales from the correct baseline
+            // automatically on the next icon update. Runs at most every 3 seconds.
+            var now = DateTime.UtcNow;
+            if (now >= _nextCheck)
+            {
+                _nextCheck = now.AddSeconds(3);
+                Config.CheckAndReloadIfChanged();
+            }
+            __result = Config.Instance.EffectiveMaxOrders;
         }
     }
 
     [HarmonyPatch(typeof(CrewManager), "AddCurrentOrderIcon")]
     public static class AddCurrentOrderIconReplace
     {
-        // Marker we stamp on the orderGroup's UserData after we widen it, so
-        // subsequent AddCurrentOrderIcon calls don't double-scale. We tag the
-        // *RectTransform's GUIComponent* (orderGroup) rather than the Character
-        // because vanilla rebuilds the entire crew list when resolution or UI
-        // scale changes (CrewManager:1321-1332): old GUIComponents are thrown
-        // out and fresh ones built. A per-Character HashSet would skip the
-        // resize on the rebuild and leave the new orderGroup vanilla-sized
-        // while the parent layout was rebuilt for the new scale - that mismatch
-        // is exactly the "scaling completely off after resolution change"
-        // symptom. Tagging the RectTransform's UserData ties our state to the
-        // GUI element that gets rebuilt, so it self-heals.
-        // internal so AddCharacterToCrewListPatch can reference it.
-        internal const string ScaledMarker = "BetterOrders.scaled";
+        // Marker format: "BetterOrders.{logicalCap}.{vanillaWidth}.{vanillaSpacing}"
+        //
+        // Stores the logical cap (for change detection), the original vanilla
+        // NonScaledSize.X, and the original vanilla Spacing so any cap change can
+        // re-apply from the correct baseline without compounding previous scale.
+        //
+        // We tag the GUIComponent (orderGroup) rather than a per-Character HashSet
+        // because vanilla rebuilds the crew list on resolution/HUD-scale changes:
+        // old GUIComponents are discarded and fresh ones built without a marker, so
+        // the resize self-heals. A HashSet would skip the resize on rebuild and leave
+        // the new orderGroup at vanilla size while the parent layout reflects the new
+        // scale — exactly the "scaling wrong after resolution change" symptom.
+        // internal so AddCharacterToCrewListPatch can reference these helpers.
+        internal static string ScaledMarkerFor(int cap, int vanillaWidth, int vanillaSpacing)
+            => $"BetterOrders.{cap}.{vanillaWidth}.{vanillaSpacing}";
+
+        internal static bool TryParseMarker(string marker,
+            out int logicalCap, out int vanillaWidth, out int vanillaSpacing)
+        {
+            logicalCap = vanillaWidth = vanillaSpacing = 0;
+            if (marker == null || !marker.StartsWith("BetterOrders.", StringComparison.Ordinal))
+                return false;
+            var parts = marker.Substring("BetterOrders.".Length).Split('.');
+            if (parts.Length < 3) return false;
+            return int.TryParse(parts[0], out logicalCap)
+                && int.TryParse(parts[1], out vanillaWidth)
+                && int.TryParse(parts[2], out vanillaSpacing);
+        }
 
         static bool Prefix(CrewManager __instance, Character character, Order order)
         {
@@ -71,7 +98,7 @@ namespace RescueAndMassOrder
             var characterComponent = __instance.crewList.Content.GetChildByUserData(character);
             if (characterComponent == null) return false;
 
-            int maxOrders = Config.Instance.MaxCurrentOrders;
+            int maxOrders = Config.Instance.EffectiveMaxOrders;
 
             var currentOrderIconList = __instance.GetCurrentOrderIconList(characterComponent);
             var currentOrderIcons = currentOrderIconList.Content.Children;
@@ -94,26 +121,37 @@ namespace RescueAndMassOrder
             // a fallback for any path that bypasses that patch.
             //
             // Guard: if NonScaledSize.X == 0 (layout not yet computed, e.g. a call
-            // arrives before the first GUI layout pass), skip the resize and do NOT
-            // set the ScaledMarker so the next call retries with valid dimensions.
+            // arrives before the first GUI layout pass), skip the resize and leave
+            // the marker unset so the next call retries with valid dimensions.
             //
             // After resizing, Recalculate() the crew-row layout so elements to the
             // right of the orderGroup are repositioned rather than overlapping it.
             var orderGroupComp = currentOrderIconList.Parent;
-            if (orderGroupComp.UserData as string != ScaledMarker)
+            bool hadMarker = TryParseMarker(orderGroupComp.UserData as string,
+                out int oldCap, out int vWidth, out int vSpacing);
+
+            // Skip if this component is already sized for the current cap.
+            if (!(hadMarker && oldCap == maxOrders))
             {
                 var orderGroupRT = orderGroupComp.RectTransform;
-                int baseWidth = orderGroupRT.NonScaledSize.X;
-                if (baseWidth > 0)
+                int currentWidth = orderGroupRT.NonScaledSize.X;
+                if (currentWidth > 0)
                 {
-                    int newWidth = (int)((maxOrders / 3.0f) * baseWidth);
+                    // Recover vanilla baseline from marker; if no marker, current IS vanilla.
+                    int vanillaWidth   = hadMarker && vWidth > 0 ? vWidth   : currentWidth;
+                    int vanillaSpacing = hadMarker               ? vSpacing : currentOrderIconList.Spacing;
+
+                    int newWidth   = (int)(vanillaWidth   * maxOrders / 3.0f);
+                    int newSpacing = (int)(vanillaSpacing * 3.0f / maxOrders);
+
                     orderGroupRT.NonScaledSize = new Point(newWidth, orderGroupRT.NonScaledSize.Y);
-                    currentOrderIconList.Spacing = (int)(currentOrderIconList.Spacing * 3.0f / maxOrders);
-                    orderGroupComp.UserData = ScaledMarker;
+                    currentOrderIconList.Spacing = newSpacing;
+                    orderGroupComp.UserData = ScaledMarkerFor(maxOrders, vanillaWidth, vanillaSpacing);
                     (orderGroupComp.Parent as GUILayoutGroup)?.Recalculate();
+                    (orderGroupComp.Parent?.Parent as GUILayoutGroup)?.Recalculate();
                 }
-                // If baseWidth == 0: proceed to create the icon with whatever dims are
-                // available; ScaledMarker stays unset so the next call does the resize.
+                // If currentWidth == 0: layout not yet computed; leave marker unset so the
+                // next AddCurrentOrderIcon call retries with valid dimensions.
             }
 
             foreach (var icon in currentOrderIcons)
@@ -265,7 +303,7 @@ namespace RescueAndMassOrder
             if (orderInfo == null || orderInfo.Identifier == __instance.dismissedOrderPrefab.Identifier)
                 return false;
 
-            int maxOrders = Config.Instance.MaxCurrentOrders;
+            int maxOrders = Config.Instance.EffectiveMaxOrders;
 
             var currentOrderIconList = __instance.GetCurrentOrderIconList(characterComponent);
             int maxPreviousOrderIcons = maxOrders - currentOrderIconList.Content.CountChildren;
@@ -350,7 +388,7 @@ namespace RescueAndMassOrder
     {
         static void Postfix(CrewManager __instance, Character character)
         {
-            int maxOrders = Config.Instance.MaxCurrentOrders;
+            int maxOrders = Config.Instance.EffectiveMaxOrders;
             if (maxOrders <= 3) return;
 
             var characterComponent = __instance.crewList?.Content?.GetChildByUserData(character);
@@ -361,17 +399,26 @@ namespace RescueAndMassOrder
 
             var orderGroupComp = currentOrderIconList.Parent;
             if (orderGroupComp == null) return;
-            if (orderGroupComp.UserData as string == AddCurrentOrderIconReplace.ScaledMarker) return;
+
+            bool hadMarker = AddCurrentOrderIconReplace.TryParseMarker(
+                orderGroupComp.UserData as string, out int oldCap, out int vWidth, out int vSpacing);
+            if (hadMarker && oldCap == maxOrders) return;
 
             var orderGroupRT = orderGroupComp.RectTransform;
             int baseWidth = orderGroupRT.NonScaledSize.X;
             if (baseWidth <= 0) return; // Unexpected; the AddCurrentOrderIcon fallback handles it.
 
-            int newWidth = (int)((maxOrders / 3.0f) * baseWidth);
+            int vanillaWidth   = hadMarker && vWidth > 0 ? vWidth   : baseWidth;
+            int vanillaSpacing = hadMarker               ? vSpacing : currentOrderIconList.Spacing;
+
+            int newWidth   = (int)(vanillaWidth   * maxOrders / 3.0f);
+            int newSpacing = (int)(vanillaSpacing * 3.0f / maxOrders);
+
             orderGroupRT.NonScaledSize = new Point(newWidth, orderGroupRT.NonScaledSize.Y);
-            currentOrderIconList.Spacing = (int)(currentOrderIconList.Spacing * 3.0f / maxOrders);
-            orderGroupComp.UserData = AddCurrentOrderIconReplace.ScaledMarker;
+            currentOrderIconList.Spacing = newSpacing;
+            orderGroupComp.UserData = AddCurrentOrderIconReplace.ScaledMarkerFor(maxOrders, vanillaWidth, vanillaSpacing);
             (orderGroupComp.Parent as GUILayoutGroup)?.Recalculate();
+            (orderGroupComp.Parent?.Parent as GUILayoutGroup)?.Recalculate();
         }
     }
 }
