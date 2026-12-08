@@ -1,2 +1,7 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
-<contentpackage name="Better Orders" modversion="1.0.3" corepackage="False" steamworkshopid="3708188095" gameversion="1.12.7.0" />
+<contentpackage name="Better Orders" modversion="1.0.3" corepackage="False" steamworkshopid="3708188095" gameversion="1.15.34.1">
+  <!-- Since Barotrauma 1.15, Lua For Barotrauma is a regular Workshop mod (a vanilla code plugin)
+       instead of a patched game executable. Declaring it here makes the game report it as a missing
+       dependency instead of silently loading this mod with none of its C# code running. -->
+  <Dependency identifier="luacs" names="LuaCsForBarotrauma" ids="2559634234" />
+</contentpackage>
