@@ -40,14 +40,16 @@ A [Barotrauma](https://barotraumagame.com/) quality-of-life mod for managing bot
 
 ## Requirements
 
-- **Barotrauma** (`1.12.7.0`)
-- **Lua For Barotrauma** with **C# scripting** enabled (both server and client assemblies compile automatically via `CSharp/RunConfig.xml`)
+- **Barotrauma** (`1.15.34.1` or newer)
+- **[Lua For Barotrauma](https://steamcommunity.com/sharedfiles/filedetails/?id=2559634234)** (Workshop id `2559634234`), subscribed **and enabled in the mod list**, with **C# enabled for the session**
+
+> **After the Barotrauma 1.15 update:** Lua For Barotrauma is no longer installed by replacing the game executable — it is now a regular Workshop mod that loads through the game's built-in plugin support. The Steam update overwrote any old client-side install, so Better Orders' C# features will not run until Lua For Barotrauma is enabled in the mod list. When the game asks whether to enable C# for the session, choose **Enable C# for this session**; choosing *Cancel* runs Lua only, and Better Orders will do nothing beyond adding its settings button.
 
 ## Installation
 
 ### Steam Workshop (recommended)
 
-Subscribe to [Better Orders on Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3708188095), enable Lua/C# For Barotrauma, and activate the mod in your Barotrauma mod list.
+Subscribe to [Better Orders on Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3708188095) and [Lua For Barotrauma](https://steamcommunity.com/sharedfiles/filedetails/?id=2559634234), enable both in your Barotrauma mod list, and accept the C# prompt when it appears.
 
 ### Local development (`LocalMods`)
 
@@ -75,7 +77,7 @@ MaxCurrentOrders=6
 | Path | Purpose |
 | --- | --- |
 | `filelist.xml` | Barotrauma content package manifest (`modversion="1.0.3"`) |
-| `CSharp/RunConfig.xml` | LuaCs compiler config (`Standard` server and client builds) |
+| `CSharp/RunConfig.xml` | Legacy LuaCs run config (ignored by the current LuaCs plugin, kept for older installs) |
 | `CSharp/Shared/Plugin.cs` | `IAssemblyPlugin` entry point, Harmony setup, patch diagnostics, and More Orders detection |
 | `CSharp/Shared/Config.cs` | Key-value config persistence and debounced file-change reload |
 | `CSharp/Shared/SmartMedicationPatch.cs` | Bot-only HP thresholds on `CharacterHealth.GetSuitableTreatments` |
